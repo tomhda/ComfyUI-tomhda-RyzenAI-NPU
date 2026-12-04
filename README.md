@@ -55,13 +55,13 @@ Ryzen AI 7 PRO 350, 32 GB, Windows 11, Ryzen AI Software 1.8.0, ComfyUI 0.47.0. 
 
 | Node | Size | Time |
 |---|---|---|
-| MOSS-Image | 512×512 | 136–213 s, 8 executions |
-| MiniMax-H3-Image | 1024×1024 | 367 s, 1 execution |
+| MOSS-Image | 512×512 | 136–213 s, 9 executions |
+| MiniMax-H3-Image | 1024×1024 | 350 s and 367 s, 2 executions |
 | MiniMax-H3-Image | 768×1344 | 361 s, 1 execution |
-| 4x Upscale, `4xNomosUni` | 512×512 → 2048×2048 | 5.5 s and 13.4 s, 2 executions |
-| 4x Upscale, `4xNomosUni` | 768×768 → 3072×3072 | 14.4 s, 1 execution |
-| 4x Upscale, `general-x4v3` | 512×512 → 2048×2048 | 10.3 s, 1 execution |
-| 4x Upscale, `animevideov3` | 512×512 → 2048×2048 | 7.7 s, 1 execution |
+| 4x Upscale, `4xNomosUni` | 512×512 → 2048×2048 | 3.7 s, 1 execution |
+| 4x Upscale, `4xNomosUni` | 768×768 → 3072×3072 | 3.2 s, and 12.5 s as the first run after starting ComfyUI |
+| 4x Upscale, `general-x4v3` | 768×768 → 3072×3072 | 7.4 s, 1 execution |
+| 4x Upscale, `animevideov3` | 768×768 → 3072×3072 | 4.6 s, 1 execution |
 
 ## License
 
