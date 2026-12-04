@@ -1,0 +1,15 @@
+[project]
+name = "tomhda-ryzenai-npu"
+description = "ComfyUI nodes that run MOSS-Image, MiniMax-H3-Image and 4x upscaling models on the AMD Ryzen AI NPU."
+version = "0.1.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+classifiers = ["Operating System :: Microsoft :: Windows"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/tomhda/ComfyUI-tomhda-RyzenAI-NPU"
+
+[tool.comfy]
+PublisherId = ""
+DisplayName = "tomhda Ryzen AI NPU"

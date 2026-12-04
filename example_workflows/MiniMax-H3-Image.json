@@ -1,0 +1,59 @@
+{
+  "id": "9090c450-9cbd-4c2f-a01a-c8e4e075012a",
+  "revision": 0,
+  "last_node_id": 2,
+  "last_link_id": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MiniMaxH3ImageRyzenAINPU",
+      "pos": [80, 120],
+      "size": [400, 200],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {"name": "prompt", "type": "STRING", "widget": {"name": "prompt"}, "link": null},
+        {"name": "seed", "type": "INT", "widget": {"name": "seed"}, "link": null},
+        {"name": "width", "type": "INT", "widget": {"name": "width"}, "link": null},
+        {"name": "height", "type": "INT", "widget": {"name": "height"}, "link": null}
+      ],
+      "outputs": [
+        {"name": "IMAGE", "type": "IMAGE", "links": [1]}
+      ],
+      "properties": {"Node name for S&R": "MiniMaxH3ImageRyzenAINPU"},
+      "widgets_values": [
+        "A chalkboard menu standing outside a small cafe that reads 'COFFEE 450円' in white chalk, morning light, realistic photo.",
+        1234,
+        "fixed",
+        1024,
+        1024
+      ]
+    },
+    {
+      "id": 2,
+      "type": "SaveImage",
+      "pos": [540, 120],
+      "size": [420, 460],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {"name": "images", "type": "IMAGE", "link": 1},
+        {"name": "filename_prefix", "type": "STRING", "widget": {"name": "filename_prefix"}, "link": null}
+      ],
+      "outputs": [
+        {"name": "images", "type": "IMAGE", "links": null}
+      ],
+      "properties": {},
+      "widgets_values": ["MiniMax-H3-Image"]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4
+}
