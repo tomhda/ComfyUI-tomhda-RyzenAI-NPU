@@ -69,12 +69,25 @@ class MiniMaxH3ImageRyzenAINPU:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {**_common_inputs(), **{
-            key: ("INT", {"default": 1024, "min": 256, "max": 4096, "step": 32})
+            key: ("INT", {"default": 1024, "min": 256, "max": 16384, "step": 32})
             for key in ("width", "height")
-        }}}
+        }}, "optional": {
+            "init_image": ("IMAGE", {"tooltip": "One source image, resized and center-cropped to fit."}),
+            "strength": ("FLOAT", {"default": 0.75, "min": 0.001, "max": 1.0, "step": 0.01,
+                                   "tooltip": "With a source image, snaps to the closest H3 noise level. "
+                                              "1.0 starts from pure noise."}),
+            "fast": ("BOOLEAN", {"default": False, "tooltip": "Skip empty projection tiles and reduce copies."}),
+            "quality_2k": ("BOOLEAN", {"default": False,
+                                      "tooltip": "Generate near 4 MP and downsample to the requested size. Slower."}),
+            "cache_text": ("BOOLEAN", {"default": False,
+                                       "tooltip": "Keep prompt embeddings in the H3 repository for repeat runs."}),
+        }}
 
-    def generate(self, prompt, seed, width, height):
-        return (generate("h3_repo", prompt, seed, width=width, height=height),)
+    def generate(self, prompt, seed, width, height, init_image=None, strength=0.75, fast=False,
+                 quality_2k=False, cache_text=False):
+        return (generate("h3_repo", prompt, seed, width=width, height=height,
+                         init_image=init_image, strength=strength, fast=fast,
+                         quality_2k=quality_2k, cache_text=cache_text),)
 
 
 class UpscaleRyzenAINPU:

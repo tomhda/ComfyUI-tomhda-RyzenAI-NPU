@@ -90,11 +90,12 @@ def _generator(key):
 def _run(command, work, moss, *, batch_size=None):
     lines, reasons, stages = deque(maxlen=10), [], set()
     script = "upscale.ps1" if batch_size is not None else "gen.ps1"
-    progress = None
     if batch_size is not None:
         progress = ProgressBar(batch_size * 1000)
-    elif moss:
-        progress = ProgressBar(4 if "-InitImage" in command else 3)
+    else:
+        # One unit per host stage. H3 also reports individual denoising steps.
+        dit_units = 1 if moss else 6
+        progress = ProgressBar(dit_units + 2 + int("-InitImage" in command))
     image_index = 0
     output = queue.Queue()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
@@ -158,11 +159,17 @@ def _run(command, work, moss, *, batch_size=None):
                         progress.update_absolute(round((image_index + done / total) * 1000))
                         if done == total:
                             image_index += 1
-            elif progress:
-                match = re.match(r"^=== (encode|text|dit|vae) done .* exit 0 ", line)
+            else:
+                if moss:
+                    match = re.match(r"^=== (encode|text|dit|vae) done .* exit 0 ", line)
+                else:
+                    step = re.fullmatch(r"Denoising step ([1-6])/([1-6])", line)
+                    if step and int(step[1]) <= int(step[2]):
+                        progress.update_absolute(len(stages) + round(dit_units * int(step[1]) / int(step[2])))
+                    match = re.fullmatch(r"Completed (encode|text|dit|vae)", line)
                 if match:
                     stages.add(match[1])
-                    progress.update_absolute(len(stages))
+                    progress.update_absolute(len(stages) + (dit_units - 1 if "dit" in stages else 0))
         code = process.wait()
         logging.info("[Ryzen AI NPU] %s exit code %s", script, code)
         if code in ((2,) if batch_size is not None else (2, 3)):
@@ -181,22 +188,24 @@ def _run(command, work, moss, *, batch_size=None):
             process.stdout.close()
 
 
-def _save_source(image, path):
+def _save_source(image, path, model):
     if (image.ndim != 4 or image.shape[0] != 1 or image.shape[-1] not in (3, 4)
             or not image.shape[1] or not image.shape[2]):
-        raise ValueError("MOSS init_image needs one RGB or RGBA image. Select one frame from a batch.")
+        raise ValueError(f"{model} init_image needs one RGB or RGBA image. Select one frame from a batch.")
     pixels = image[0, ..., :3].detach().float().cpu().numpy()
     if not np.isfinite(pixels).all():
-        raise ValueError("MOSS init_image contains non-finite pixels.")
+        raise ValueError(f"{model} init_image contains non-finite pixels.")
     pixels = np.floor(np.clip(pixels, 0, 1) * 255.0 + 0.5).astype(np.uint8)
     Image.fromarray(pixels).save(path)
 
 
 def generate(key, prompt, seed, *, size=None, width=None, height=None, init_image=None,
-             strength=0.90, fast=False, verify_attention=False, single_thread_vae=False):
+             strength=0.90, fast=False, verify_attention=False, single_thread_vae=False,
+             quality_2k=False, cache_text=False):
     repo, pwsh = _generator(key)
     moss = key == "moss_repo"
     options = []
+    model = "MOSS" if moss else "H3"
     if moss:
         if size is not None:
             options.extend(["-Size", str(size)])
@@ -207,14 +216,24 @@ def generate(key, prompt, seed, *, size=None, width=None, height=None, init_imag
             if width * height > 1024 * 1024:
                 raise ValueError("MOSS width × height must be at most 1,048,576 pixels.")
             options.extend(["-Width", str(width), "-Height", str(height)])
-        if fast:
-            options.append("-Fast")
+    else:
+        if any(type(v) is not int or v < 256 or v % 32 for v in (width, height)):
+            raise ValueError("H3 width and height must be multiples of 32 and at least 256.")
+        if not 589824 <= width * height <= 4194304:
+            raise ValueError("H3 width × height must be between 589,824 and 4,194,304 pixels.")
+        if quality_2k:
+            options.append("-Quality2K")
+        if cache_text:
+            options.extend(["-TextCache", str(repo / "cache" / "text")])
+    if fast:
+        options.append("-Fast")
+    if moss:
         if verify_attention:
             options.extend(["-DitExtra", "--verify-attention"])
         if single_thread_vae:
             options.extend(["-VaeThreads", "1"])
-        if init_image is not None and not 0 < strength <= 1:
-            raise ValueError("MOSS strength must be greater than 0 and at most 1.")
+    if init_image is not None and not 0 < strength <= 1:
+        raise ValueError(f"{model} strength must be greater than 0 and at most 1.")
     while not _RUN_LOCK.acquire(timeout=0.2):
         model_management.throw_exception_if_processing_interrupted()
     try:
@@ -227,9 +246,9 @@ def generate(key, prompt, seed, *, size=None, width=None, height=None, init_imag
             item = {"id": "image", "prompt": prompt, "seed": seed}
             if key == "h3_repo":
                 item.update(width=width, height=height)
-            if moss and init_image is not None:
+            if init_image is not None:
                 source = work / "source.png"
-                _save_source(init_image, source)
+                _save_source(init_image, source, model)
                 options.extend(["-InitImage", str(source), "-Strength", str(strength)])
             items = work / "items.json"
             items.write_text(json.dumps([item], ensure_ascii=False), encoding="utf-8")
@@ -240,8 +259,8 @@ def generate(key, prompt, seed, *, size=None, width=None, height=None, init_imag
             if not png.is_file():
                 raise RuntimeError(f"gen.ps1 finished, but {png.name} was not created.")
             with Image.open(png) as image:
-                if moss and image.size != (width, height):
-                    raise RuntimeError(f"Expected a {width}×{height} MOSS image, got {image.width}×{image.height}.")
+                if image.size != (width, height):
+                    raise RuntimeError(f"Expected a {width}×{height} {model} image, got {image.width}×{image.height}.")
                 array = np.array(image.convert("RGB"), dtype=np.float32) / 255.0
             return torch.from_numpy(array).unsqueeze(0)
     finally:

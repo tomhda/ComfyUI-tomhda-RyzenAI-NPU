@@ -6,7 +6,7 @@ Four ComfyUI nodes that run models on the AMD Ryzen AI NPU. Each node starts a g
 |---|---|---|
 | MOSS-Image (Ryzen AI NPU) | [moss-image-ryzen-ai-npu](https://github.com/tomhda/moss-image-ryzen-ai-npu) | `prompt`, `seed`, `size` (512 or 1024), optional `fast` |
 | MOSS-Image Advanced (Ryzen AI NPU) | [Same generator](https://github.com/tomhda/moss-image-ryzen-ai-npu#rectangular-images) | `prompt`, `seed`, `width`, `height`, optional source image and [generation options](#moss-image-advanced) |
-| MiniMax-H3-Image (Ryzen AI NPU) | [minimax-h3-image-ryzen-ai-npu](https://github.com/tomhda/minimax-h3-image-ryzen-ai-npu) | `prompt`, `seed`, `width`, `height` |
+| MiniMax-H3-Image (Ryzen AI NPU) | [minimax-h3-image-ryzen-ai-npu](https://github.com/tomhda/minimax-h3-image-ryzen-ai-npu) | `prompt`, `seed`, `width`, `height`, optional source image and [generation options](#minimax-h3-image) |
 | 4x Upscale (Ryzen AI NPU) | [super-resolution-ryzen-ai-npu](https://github.com/tomhda/super-resolution-ryzen-ai-npu) | `image`, `model` (`4xNomosUni`, `general-x4v3` or `animevideov3`) |
 
 This repository contains no model code or model files. Connect the output to nodes that accept an `IMAGE`, such as Save Image or 4x Upscale. The generation nodes do not provide model or latent connections for KSampler, LoRA or ControlNet.
@@ -35,7 +35,7 @@ This repository contains no model code or model files. Connect the output to nod
 
 ### Updating an existing installation
 
-Update both this repository and the checkout named by `moss_repo` in `config.json`, then restart ComfyUI and reload the page. The new controls use the [updated MOSS generator](https://github.com/tomhda/moss-image-ryzen-ai-npu/commit/90d8f07f62d7eea2e5624fdec8fa4dc65bb358ea). Both nodes use the same model files. Existing square workflows keep their prompt, seed, size and connections. The new `fast` switch defaults to off.
+Update this repository and the generator checkout you use (`moss_repo` or `h3_repo` in `config.json`). Restart ComfyUI and reload the page. The advanced controls require the updated [MOSS](https://github.com/tomhda/moss-image-ryzen-ai-npu/commit/90d8f07f62d7eea2e5624fdec8fa4dc65bb358ea) or [H3](https://github.com/tomhda/minimax-h3-image-ryzen-ai-npu#image-size) generator. Both reuse the installed model files. Existing workflows keep their prompts, seeds, dimensions and connections. The new switches default to off.
 
 ## Use
 
@@ -46,12 +46,14 @@ Open **Templates** and choose **ComfyUI-tomhda-RyzenAI-NPU**. The nodes are also
 | `MOSS-Image` | MOSS-Image → Save Image |
 | `MOSS-Image-Wide` | MOSS-Image Advanced → Save Image (640×384, fast mode) |
 | `MOSS-Image-to-Image` | Load Image → MOSS-Image Advanced → Save Image (640×384, strength 0.90) |
-| `MiniMax-H3-Image` | MiniMax-H3-Image → Save Image |
+| `MiniMax-H3-Image` | MiniMax-H3-Image → Save Image (1024×1024) |
+| `MiniMax-H3-Image-2K` | MiniMax-H3-Image → Save Image (2048×2048, fast mode) |
+| `MiniMax-H3-Image-to-Image` | Load Image → MiniMax-H3-Image → Save Image (1024×1024, strength 0.90) |
 | `4x-Upscale` | Load Image → 4x Upscale → Save Image |
 | `MOSS-Image-4x-Upscale` | MOSS-Image → 4x Upscale → Save Image |
 
 - **MOSS-Image** generates a square image at the selected `size`. Turn on `fast` to reuse feed-forward sessions across steps. This [reduces setup time and increases peak shared memory](https://github.com/tomhda/moss-image-ryzen-ai-npu#fast-mode).
-- **MiniMax-H3-Image**: `width` and `height` follow the generator's rules: multiples of 32, each at least 256, and `width` × `height` between 589,824 and 1,048,576. The node shows no progress while it runs.
+- **MiniMax-H3-Image** generates images up to 4,194,304 pixels. It reports progress through text encoding, optional source encoding, denoising and decoding.
 - **4x Upscale**: the output is four times the input width and height. A batch of images is processed in one run. The node shows progress per 512×512 tile.
 - Cancelling the run in ComfyUI stops the process the node started.
 - Messages from the repositories, such as `Input error:` for a size outside the rules, appear as the node's error.
@@ -71,6 +73,25 @@ Leave `init_image` disconnected to generate from text. To try image-to-image, ru
 
 Both MOSS nodes report text encoding, diffusion and decoding progress. Connecting an input image adds a source encoding stage.
 
+### MiniMax-H3-Image
+
+Use **MiniMax-H3-Image-2K** for a native 2048×2048 PNG. To make a variation, open **MiniMax-H3-Image-to-Image** and choose a saved PNG in **Load Image**. Leave `init_image` disconnected for text-to-image.
+
+| Source from the original template | Image-to-image at strength 0.90 |
+|---|---|
+| ![Café chalkboard in morning light](example_workflows/MiniMax-H3-Image.jpg) | ![Café board with a watercolor texture and flowers](example_workflows/MiniMax-H3-Image-to-Image.jpg) |
+
+| Control | Effect |
+|---|---|
+| `width` and `height` | Both must be multiples of 32 and at least 256. Their product must be between 589,824 and 4,194,304. Examples include 768×1344, 2048×2048 and 2688×1536 |
+| `fast` | Reduces copies, skips empty projection tiles and reads the next layer ahead. Enabled in both new templates |
+| `quality_2k` | Generates on a canvas close to 4 MP and downsamples to the chosen output size. Allow more time for a 1024×1024 image |
+| `cache_text` | Saves reusable prompt embeddings in `cache\text` under `h3_repo`. Leave it off for sensitive prompts |
+| `init_image` | One RGB or RGBA image. The generator ignores alpha and center-crops the image to fit |
+| `strength` | With an image connected, snaps to the closest of [six noise levels](https://github.com/tomhda/minimax-h3-image-ryzen-ai-npu#image-to-image). Lower values keep more of the source. The default 0.75 runs three steps. The template uses 0.90 for four steps. At 1.0 the source has no effect |
+
+Above 1,048,576 generation pixels, the first run builds a shared attention graph in the H3 repository. It adds about 54 MB on disk. Image-to-image is experimental and can change the entire scene, including any text.
+
 ## Measured
 
 Ryzen AI 7 PRO 350, 32 GB, Windows 11, Ryzen AI Software 1.8.0, ComfyUI 0.47.0.
@@ -88,6 +109,10 @@ One successful run per row on NPU driver 32.0.20102.4480. Times run from ComfyUI
 | MOSS-Image-4x-Upscale, fast off | 2048×2048 | 164.9 s |
 
 The first two rows used the same café prompt and seed 42. Three pixels differed by at most one level per 8-bit channel. System load varied between runs, so the timings are examples. The upscaling workflow ran the generator again and used an existing 4xNomosUni cache.
+
+### H3 image-to-image
+
+The `MiniMax-H3-Image-to-Image` template took 297.4 s in one run on NPU driver 32.0.20102.4480. The input was the 1024×1024 café image above. The setting of 0.90 selected a noise level of 0.888 and four denoising steps. The time includes fresh text encoding, source encoding and saving the PNG. It excludes queue time.
 
 ### Earlier measurements
 
