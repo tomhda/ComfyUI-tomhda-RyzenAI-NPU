@@ -1,6 +1,11 @@
 from .runner import generate, upscale
 
 
+def _fast_option():
+    return ("BOOLEAN", {"default": False, "tooltip":
+            "Keep MOSS feed-forward sessions across steps. Uses more NPU shared memory."})
+
+
 def _common_inputs():
     return {
         "prompt": ("STRING", {"multiline": True}),
@@ -17,10 +22,43 @@ class MossImageRyzenAINPU:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {**_common_inputs(),
-                             "size": (["512", "1024"], {"default": "512"})}}
+                             "size": (["512", "1024"], {"default": "512"})},
+                "optional": {"fast": _fast_option()}}
 
-    def generate(self, prompt, seed, size):
-        return (generate("moss_repo", prompt, seed, size=size),)
+    def generate(self, prompt, seed, size, fast=False):
+        return (generate("moss_repo", prompt, seed, size=size, fast=fast),)
+
+
+class MossImageAdvancedRyzenAINPU:
+    CATEGORY = "Ryzen AI NPU"
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "generate"
+    DESCRIPTION = ("Generate up to 1,048,576 pixels. Connect a single image for image-to-image. "
+                   "Leave init_image disconnected to generate from text.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+                    **_common_inputs(),
+                    "width": ("INT", {"default": 640, "min": 16, "max": 65536, "step": 16}),
+                    "height": ("INT", {"default": 384, "min": 16, "max": 65536, "step": 16}),
+                },
+                "optional": {
+                    "init_image": ("IMAGE", {"tooltip": "One source image. Resized and center-cropped to fit."}),
+                    "strength": ("FLOAT", {"default": 0.90, "min": 0.001, "max": 1.0, "step": 0.01,
+                                           "tooltip": "Only used with init_image. Lower values retain more of it."}),
+                    "fast": _fast_option(),
+                    "verify_attention": ("BOOLEAN", {"default": False,
+                        "tooltip": "Run attention twice and retry on disagreement. Takes longer."}),
+                    "single_thread_vae": ("BOOLEAN", {"default": False,
+                        "tooltip": "Keep the CPU decoder on one thread even in fast mode."}),
+                }}
+
+    def generate(self, prompt, seed, width, height, init_image=None, strength=0.90, fast=False,
+                 verify_attention=False, single_thread_vae=False):
+        return (generate("moss_repo", prompt, seed, width=width, height=height,
+                         init_image=init_image, strength=strength, fast=fast,
+                         verify_attention=verify_attention, single_thread_vae=single_thread_vae),)
 
 
 class MiniMaxH3ImageRyzenAINPU:

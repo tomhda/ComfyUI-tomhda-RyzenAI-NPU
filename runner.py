@@ -90,7 +90,11 @@ def _generator(key):
 def _run(command, work, moss, *, batch_size=None):
     lines, reasons, stages = deque(maxlen=10), [], set()
     script = "upscale.ps1" if batch_size is not None else "gen.ps1"
-    progress = ProgressBar(batch_size * 1000) if batch_size is not None else ProgressBar(3) if moss else None
+    progress = None
+    if batch_size is not None:
+        progress = ProgressBar(batch_size * 1000)
+    elif moss:
+        progress = ProgressBar(4 if "-InitImage" in command else 3)
     image_index = 0
     output = queue.Queue()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
@@ -141,9 +145,10 @@ def _run(command, work, moss, *, batch_size=None):
                 logging.info("[Ryzen AI NPU] %s", line)
             if line.strip():
                 lines.append(line)
-                if (line.startswith(("Input error:", "SKIP ", "NpuBusy", "output is locked:",
-                                     "Items not found:", "duplicate id+seed:", "configs/local.json"))
-                        or line == "NPU VAE requires -Size 1024"):
+                if line.startswith(("Input error:", "SKIP ", "NpuBusy", "output is locked:",
+                                    "Items not found:", "duplicate id+seed:", "configs/local.json",
+                                    "NPU VAE requires", "Pass both -Width", "Pixel count exceeds",
+                                    "Pass a source image", "Input image not found:", "-Strength requires")):
                     reasons.append(line)
             if batch_size is not None:
                 match = re.fullmatch(r"tile (\d+)/(\d+)", line)
@@ -154,7 +159,7 @@ def _run(command, work, moss, *, batch_size=None):
                         if done == total:
                             image_index += 1
             elif progress:
-                match = re.match(r"^=== (text|dit|vae) done .* exit 0 ", line)
+                match = re.match(r"^=== (encode|text|dit|vae) done .* exit 0 ", line)
                 if match:
                     stages.add(match[1])
                     progress.update_absolute(len(stages))
@@ -176,34 +181,69 @@ def _run(command, work, moss, *, batch_size=None):
             process.stdout.close()
 
 
-def generate(key, prompt, seed, *, size=None, width=None, height=None):
+def _save_source(image, path):
+    if (image.ndim != 4 or image.shape[0] != 1 or image.shape[-1] not in (3, 4)
+            or not image.shape[1] or not image.shape[2]):
+        raise ValueError("MOSS init_image needs one RGB or RGBA image. Select one frame from a batch.")
+    pixels = image[0, ..., :3].detach().float().cpu().numpy()
+    if not np.isfinite(pixels).all():
+        raise ValueError("MOSS init_image contains non-finite pixels.")
+    pixels = np.floor(np.clip(pixels, 0, 1) * 255.0 + 0.5).astype(np.uint8)
+    Image.fromarray(pixels).save(path)
+
+
+def generate(key, prompt, seed, *, size=None, width=None, height=None, init_image=None,
+             strength=0.90, fast=False, verify_attention=False, single_thread_vae=False):
     repo, pwsh = _generator(key)
+    moss = key == "moss_repo"
+    options = []
+    if moss:
+        if size is not None:
+            options.extend(["-Size", str(size)])
+            width = height = int(size)
+        else:
+            if any(type(v) is not int or v <= 0 or v % 16 for v in (width, height)):
+                raise ValueError("MOSS width and height must be positive multiples of 16.")
+            if width * height > 1024 * 1024:
+                raise ValueError("MOSS width × height must be at most 1,048,576 pixels.")
+            options.extend(["-Width", str(width), "-Height", str(height)])
+        if fast:
+            options.append("-Fast")
+        if verify_attention:
+            options.extend(["-DitExtra", "--verify-attention"])
+        if single_thread_vae:
+            options.extend(["-VaeThreads", "1"])
+        if init_image is not None and not 0 < strength <= 1:
+            raise ValueError("MOSS strength must be greater than 0 and at most 1.")
     while not _RUN_LOCK.acquire(timeout=0.2):
         model_management.throw_exception_if_processing_interrupted()
     try:
         model_management.throw_exception_if_processing_interrupted()
         root = Path(folder_paths.get_temp_directory()) / "ryzen_ai_npu"
         root.mkdir(parents=True, exist_ok=True)
-        work = Path(tempfile.mkdtemp(prefix="run-", dir=root))
-        item = {"id": "image", "prompt": prompt, "seed": seed}
-        if key == "h3_repo":
-            item.update(width=width, height=height)
-        items = work / "items.json"
-        items.write_text(json.dumps([item], ensure_ascii=False), encoding="utf-8")
-        command = [pwsh, "-NoProfile", "-File", str(repo / "gen.ps1"),
-                   "-Items", str(items), "-Out", str(work)]
-        if key == "moss_repo":
-            command.extend(["-Size", str(size)])
-        _run(command, work, key == "moss_repo")
-        filename = f"image_s{seed}.png"
-        png = work / filename
-        if not png.is_file():
-            raise RuntimeError(f"gen.ps1 finished, but {filename} was not created.")
-        with Image.open(png) as image:
-            array = np.array(image.convert("RGB"), dtype=np.float32) / 255.0
-        tensor = torch.from_numpy(array).unsqueeze(0)
-        shutil.rmtree(work)
-        return tensor
+        # Clean up the source and encoded latents on cancellation and errors too.
+        with tempfile.TemporaryDirectory(prefix="run-", dir=root) as directory:
+            work = Path(directory)
+            item = {"id": "image", "prompt": prompt, "seed": seed}
+            if key == "h3_repo":
+                item.update(width=width, height=height)
+            if moss and init_image is not None:
+                source = work / "source.png"
+                _save_source(init_image, source)
+                options.extend(["-InitImage", str(source), "-Strength", str(strength)])
+            items = work / "items.json"
+            items.write_text(json.dumps([item], ensure_ascii=False), encoding="utf-8")
+            command = [pwsh, "-NoProfile", "-File", str(repo / "gen.ps1"),
+                       "-Items", str(items), "-Out", str(work), *options]
+            _run(command, work, moss)
+            png = work / f"image_s{seed}.png"
+            if not png.is_file():
+                raise RuntimeError(f"gen.ps1 finished, but {png.name} was not created.")
+            with Image.open(png) as image:
+                if moss and image.size != (width, height):
+                    raise RuntimeError(f"Expected a {width}×{height} MOSS image, got {image.width}×{image.height}.")
+                array = np.array(image.convert("RGB"), dtype=np.float32) / 255.0
+            return torch.from_numpy(array).unsqueeze(0)
     finally:
         _RUN_LOCK.release()
 

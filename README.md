@@ -1,14 +1,15 @@
 # ComfyUI nodes for image generation and upscaling on the AMD Ryzen AI NPU
 
-Three ComfyUI nodes that run models on the AMD Ryzen AI NPU. Each node starts the command-line entry point of one of the repositories below as a separate process and returns the PNG it writes as an `IMAGE`.
+Four ComfyUI nodes that run models on the AMD Ryzen AI NPU. Each node starts a generator or upscaler in a separate process and returns its output as an `IMAGE`.
 
 | Node | Runs | Inputs |
 |---|---|---|
-| MOSS-Image (Ryzen AI NPU) | [moss-image-ryzen-ai-npu](https://github.com/tomhda/moss-image-ryzen-ai-npu) | `prompt`, `seed`, `size` (512 or 1024) |
+| MOSS-Image (Ryzen AI NPU) | [moss-image-ryzen-ai-npu](https://github.com/tomhda/moss-image-ryzen-ai-npu) | `prompt`, `seed`, `size` (512 or 1024), optional `fast` |
+| MOSS-Image Advanced (Ryzen AI NPU) | [Same generator](https://github.com/tomhda/moss-image-ryzen-ai-npu#rectangular-images) | `prompt`, `seed`, `width`, `height`, optional source image and [generation options](#moss-image-advanced) |
 | MiniMax-H3-Image (Ryzen AI NPU) | [minimax-h3-image-ryzen-ai-npu](https://github.com/tomhda/minimax-h3-image-ryzen-ai-npu) | `prompt`, `seed`, `width`, `height` |
 | 4x Upscale (Ryzen AI NPU) | [super-resolution-ryzen-ai-npu](https://github.com/tomhda/super-resolution-ryzen-ai-npu) | `image`, `model` (`4xNomosUni`, `general-x4v3` or `animevideov3`) |
 
-This repository contains no model code and no model files. The generation nodes do not connect to KSampler, LoRA or ControlNet nodes; connect their output to nodes that take an `IMAGE`. The upscale node takes any `IMAGE`, including the output of other models.
+This repository contains no model code or model files. Connect the output to nodes that accept an `IMAGE`, such as Save Image or 4x Upscale. The generation nodes do not provide model or latent connections for KSampler, LoRA or ControlNet.
 
 ## Requirements
 
@@ -32,6 +33,10 @@ This repository contains no model code and no model files. The generation nodes 
 
 3. Restart ComfyUI.
 
+### Updating an existing installation
+
+Update both this repository and the checkout named by `moss_repo` in `config.json`, then restart ComfyUI and reload the page. The new controls use the [updated MOSS generator](https://github.com/tomhda/moss-image-ryzen-ai-npu/commit/90d8f07f62d7eea2e5624fdec8fa4dc65bb358ea). Both nodes use the same model files. Existing square workflows keep their prompt, seed, size and connections. The new `fast` switch defaults to off.
+
 ## Use
 
 Open **Templates** and choose **ComfyUI-tomhda-RyzenAI-NPU**. The nodes are also in the node library under **Ryzen AI NPU**.
@@ -39,19 +44,54 @@ Open **Templates** and choose **ComfyUI-tomhda-RyzenAI-NPU**. The nodes are also
 | Template | Workflow |
 |---|---|
 | `MOSS-Image` | MOSS-Image → Save Image |
+| `MOSS-Image-Wide` | MOSS-Image Advanced → Save Image (640×384, fast mode) |
+| `MOSS-Image-to-Image` | Load Image → MOSS-Image Advanced → Save Image (640×384, strength 0.90) |
 | `MiniMax-H3-Image` | MiniMax-H3-Image → Save Image |
 | `4x-Upscale` | Load Image → 4x Upscale → Save Image |
 | `MOSS-Image-4x-Upscale` | MOSS-Image → 4x Upscale → Save Image |
 
-- **MOSS-Image**: `size` is the side of the square image. The node shows progress in three stages: text encoder, DiT and VAE.
+- **MOSS-Image** generates a square image at the selected `size`. Turn on `fast` to reuse feed-forward sessions across steps. This [reduces setup time and increases peak shared memory](https://github.com/tomhda/moss-image-ryzen-ai-npu#fast-mode).
 - **MiniMax-H3-Image**: `width` and `height` follow the generator's rules: multiples of 32, each at least 256, and `width` × `height` between 589,824 and 1,048,576. The node shows no progress while it runs.
 - **4x Upscale**: the output is four times the input width and height. A batch of images is processed in one run. The node shows progress per 512×512 tile.
 - Cancelling the run in ComfyUI stops the process the node started.
 - Messages from the repositories, such as `Input error:` for a size outside the rules, appear as the node's error.
 
+### MOSS-Image Advanced
+
+Leave `init_image` disconnected to generate from text. To try image-to-image, run **MOSS-Image-Wide**, then open **MOSS-Image-to-Image** and select the saved PNG in **Load Image**. Replace the prompt to describe the desired result.
+
+| Generated from text | Same image used as input, strength 0.90 |
+|---|---|
+| ![A white mug with black HI lettering](example_workflows/MOSS-Image-Wide.jpg) | ![The same mug in cobalt blue](example_workflows/MOSS-Image-to-Image.jpg) |
+
+- **Dimensions** must be positive multiples of 16. Up to 262,144 pixels use the 512 attention files. Larger images up to 1,048,576 pixels use the 1024 files. Install both with `setup.ps1 -Size all` in the MOSS repository if you use both ranges. Only 1024×1024 uses the NPU decoder by default.
+- **Source image** accepts one RGB or RGBA image. Alpha is ignored. The generator resizes and center-crops it to fit the requested dimensions. Lower `strength` keeps more of the source. The setting has no effect without an image. [Image-to-image is experimental](https://github.com/tomhda/moss-image-ryzen-ai-npu#image-to-image).
+- **Fast mode** is enabled in both new templates. Each generation starts a fresh process with a temporary output folder, so it does not reuse a previous prompt's text cache.
+- **Repeatability** can vary on the NPU at 512×512. `verify_attention` compares two attention outputs and requests a third on disagreement. `single_thread_vae` keeps CPU decoding on one thread in fast mode to avoid small differences from parallel decoding. The image-to-image template enables both options. [Limitations of the attention check](https://github.com/tomhda/moss-image-ryzen-ai-npu/blob/main/docs/how-it-works.md#attention-repeatability).
+
+Both MOSS nodes report text encoding, diffusion and decoding progress. Connecting an input image adds a source encoding stage.
+
 ## Measured
 
-Ryzen AI 7 PRO 350, 32 GB, Windows 11, Ryzen AI Software 1.8.0, ComfyUI 0.47.0. Time from queueing the workflow to the saved image, model loading included.
+Ryzen AI 7 PRO 350, 32 GB, Windows 11, Ryzen AI Software 1.8.0, ComfyUI 0.47.0.
+
+### MOSS workflows
+
+One successful run per row on NPU driver 32.0.20102.4480. Times run from ComfyUI's execution start to completion, including text encoding and saving the PNG. Time waiting in the queue is excluded.
+
+| Workflow | Output | Time |
+|---|---|---:|
+| MOSS-Image, fast off | 512×512 | 194.1 s |
+| MOSS-Image, fast on | 512×512 | 134.5 s |
+| MOSS-Image-Wide | 640×384 | 116.8 s |
+| MOSS-Image-to-Image, using the wide PNG | 640×384 | 141.4 s |
+| MOSS-Image-4x-Upscale, fast off | 2048×2048 | 164.9 s |
+
+The first two rows used the same café prompt and seed 42. Three pixels differed by at most one level per 8-bit channel. System load varied between runs, so the timings are examples. The upscaling workflow ran the generator again and used an existing 4xNomosUni cache.
+
+### Earlier measurements
+
+The earlier runs measured time from queueing to the saved image, including model loading.
 
 | Node | Size | Time |
 |---|---|---|
